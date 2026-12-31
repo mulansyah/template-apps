@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useId } from 'react';
 import {
   House,
   ShoppingBag,
@@ -19,7 +19,6 @@ import {
   Wallet,
   Building2,
   SlidersHorizontal,
-  Package,
   MapPin,
   Clock,
   Settings,
@@ -34,19 +33,6 @@ import {
 // ============================================================================
 // DESIGN TOKENS & CONSTANTS (From Blueprint)
 // ============================================================================
-const COLORS = {
-  background: '#FFFFFF',
-  surface: '#F5F5F7',
-  surfaceSecondary: '#FAFAFA',
-  textPrimary: '#1D1D1F',
-  textSecondary: '#86868B',
-  accent: '#0071E3',
-  border: '#E5E5EA',
-  success: '#248A3D',
-  danger: '#D70015',
-  warning: '#B26A00',
-};
-
 const CATEGORIES = [
   { id: 'all', label: 'All' },
   { id: 'phones', label: 'Phones' },
@@ -70,17 +56,18 @@ const ORDER_STATUS_STEPS = ['pending', 'processing', 'shipped', 'completed'];
 // ============================================================================
 function ProductArtwork({ type, color = '#1D1D1F', className = 'w-full h-full' }) {
   const accentFill = color;
+  const gradientId = `phoneGrad-${useId().replace(/:/g, '')}`;
   switch (type) {
     case 'phone':
       return (
         <svg viewBox="0 0 200 200" className={className} fill="none">
           <defs>
-            <linearGradient id={`phoneGrad-${color}`} x1="0" y1="0" x2="1" y2="1">
+            <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
               <stop offset="0%" stopColor={accentFill} />
               <stop offset="100%" stopColor="#3A3A3C" />
             </linearGradient>
           </defs>
-          <rect x="58" y="20" width="84" height="160" rx="18" fill={`url(#phoneGrad-${color})`} />
+          <rect x="58" y="20" width="84" height="160" rx="18" fill={`url(#${gradientId})`} />
           <rect x="62" y="24" width="76" height="152" rx="14" fill="#1C1C1E" />
           <rect x="66" y="28" width="68" height="144" rx="11" fill="#F2F2F7" fillOpacity="0.08" />
           <rect x="86" y="32" width="28" height="7" rx="3.5" fill="#000000" />
@@ -717,7 +704,7 @@ export default function App() {
     if (isPlacingOrder) return;
     const errors = {};
     if (!shippingForm.fullName.trim()) errors.fullName = 'Full name is required';
-    if (!/^\\+?[0-9][0-9\\s()-]{7,18}$/.test(shippingForm.phone.trim())) {
+    if (!/^\+?[0-9][0-9\s()-]{7,18}$/.test(shippingForm.phone.trim())) {
       errors.phone = 'Enter a valid phone number';
     }
     if (!shippingForm.address.trim()) errors.address = 'Delivery address is required';
