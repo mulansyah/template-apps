@@ -304,7 +304,12 @@ function getRouteFromHash() {
   if (typeof window === 'undefined') return { name: 'home', params: {} };
   const parts = window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   const name = ROUTE_NAMES.has(parts[0]) ? parts[0] : 'home';
-  const id = parts[1] ? decodeURIComponent(parts[1]) : undefined;
+  let id;
+  try {
+    id = parts[1] ? decodeURIComponent(parts[1]) : undefined;
+  } catch {
+    id = undefined;
+  }
   return {
     name,
     params: id && ['product_detail', 'order_detail'].includes(name) ? { id } : {},
