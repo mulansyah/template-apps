@@ -1132,15 +1132,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Sticky Bottom Action Bar */}
-        <div className="fixed bottom-0 left-1/2 z-40 flex w-full max-w-[500px] -translate-x-1/2 gap-2.5 border-t border-[#E5E5EA] bg-white/95 px-5 py-3 backdrop-blur-md">
-          <SecondaryButton onClick={() => addToCart(product, activeVariant, 1, false)}>
-            Add to Bag
-          </SecondaryButton>
-          <PrimaryButton onClick={() => addToCart(product, activeVariant, 1, true)}>
-            Buy Now
-          </PrimaryButton>
-        </div>
       </div>
     );
   };
@@ -1219,12 +1210,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Sticky Checkout Bar */}
-          <div className="fixed bottom-0 left-1/2 z-40 w-full max-w-[500px] -translate-x-1/2 border-t border-[#E5E5EA] bg-white/95 px-5 py-3 backdrop-blur-md">
-            <PrimaryButton onClick={() => navigate('checkout')}>
-              Checkout · {formatRM(cartTotal)}
-            </PrimaryButton>
-          </div>
         </>
       )}
     </div>
@@ -1583,7 +1568,13 @@ export default function App() {
     }
   };
 
-  const showBottomAction = route.name === 'checkout';
+  const showBottomAction = ['product_detail', 'cart', 'checkout'].includes(route.name);
+  const activeProduct = route.name === 'product_detail'
+    ? PRODUCTS.find((product) => product.id === route.params.id)
+    : null;
+  const activeVariant = activeProduct
+    ? activeProduct.variants.find((variant) => variant.id === selectedVariantId) || activeProduct.variants[0]
+    : null;
 
   return (
     <div className="h-dvh w-full overflow-hidden bg-[#F5F5F7] font-sans text-[#1D1D1F] antialiased">
@@ -1691,10 +1682,27 @@ export default function App() {
 
         {/* BottomAction stays outside MainContent and is shown only on checkout. */}
         {showBottomAction && (
-          <div className="z-40 w-full shrink-0 border-t border-[#E5E5EA] bg-white/95 px-5 py-3 backdrop-blur-md">
-            <PrimaryButton disabled={isPlacingOrder || cart.length === 0} onClick={handlePlaceOrder}>
-              {isPlacingOrder ? 'Processing Order...' : `Place Order · ${formatRM(cartTotal)}`}
-            </PrimaryButton>
+          <div className="z-40 flex w-full shrink-0 gap-2.5 border-t border-[#E5E5EA] bg-white/95 px-5 py-3 backdrop-blur-md">
+            {route.name === 'product_detail' && activeProduct && activeVariant && (
+              <>
+                <SecondaryButton onClick={() => addToCart(activeProduct, activeVariant, 1, false)}>
+                  Add to Bag
+                </SecondaryButton>
+                <PrimaryButton onClick={() => addToCart(activeProduct, activeVariant, 1, true)}>
+                  Buy Now
+                </PrimaryButton>
+              </>
+            )}
+            {route.name === 'cart' && cart.length > 0 && (
+              <PrimaryButton onClick={() => navigate('checkout')}>
+                Checkout · {formatRM(cartTotal)}
+              </PrimaryButton>
+            )}
+            {route.name === 'checkout' && (
+              <PrimaryButton disabled={isPlacingOrder || cart.length === 0} onClick={handlePlaceOrder}>
+                {isPlacingOrder ? 'Processing Order...' : `Place Order · ${formatRM(cartTotal)}`}
+              </PrimaryButton>
+            )}
           </div>
         )}
       </div>
