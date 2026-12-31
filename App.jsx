@@ -506,7 +506,7 @@ function QuantitySelector({ value, onChange, min = 1, max = 99 }) {
 function Toast({ message, visible }) {
   if (!visible) return null;
   return (
-    <div role="status" aria-live="polite" aria-atomic="true" className="fixed left-1/2 top-16 z-50 w-max max-w-[90vw] -translate-x-1/2 animate-bounce-in">
+    <div role="status" aria-live="polite" aria-atomic="true" className="absolute left-1/2 top-16 z-50 w-max max-w-[90vw] -translate-x-1/2 animate-bounce-in">
       <div className="flex items-center gap-2 rounded-full bg-[#1D1D1F]/95 px-4 py-2.5 text-[13px] font-medium text-white shadow-lg backdrop-blur-md">
         <CheckCircle2 className="h-4 w-4 text-[#34C759]" />
         <span>{message}</span>
@@ -1343,12 +1343,6 @@ export default function App() {
         </div>
       </section>
 
-      {/* Place Order Bottom Action */}
-      <div className="fixed bottom-0 left-1/2 z-40 w-full max-w-[500px] -translate-x-1/2 border-t border-[#E5E5EA] bg-white/95 px-5 py-3 backdrop-blur-md">
-        <PrimaryButton disabled={isPlacingOrder || cart.length === 0} onClick={handlePlaceOrder}>
-          {isPlacingOrder ? 'Processing Order...' : `Place Order · ${formatRM(cartTotal)}`}
-        </PrimaryButton>
-      </div>
     </div>
   );
 
@@ -1589,20 +1583,22 @@ export default function App() {
     }
   };
 
+  const showBottomAction = route.name === 'checkout';
+
   return (
-    <div className="min-h-screen w-full bg-[#F5F5F7] font-sans text-[#1D1D1F] antialiased">
+    <div className="h-dvh w-full overflow-hidden bg-[#F5F5F7] font-sans text-[#1D1D1F] antialiased">
       {/* Custom scrollbar hiding helper */}
       <style>{`
         .no-scrollbar::-webkit-scrollbar { display: none; }
         .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
       `}</style>
 
-      <Toast message={toast.message} visible={toast.visible} />
+      {/* AppLayout: fixed viewport shell; only MainContent scrolls. */}
+      <div className="relative mx-auto flex h-full w-full max-w-[500px] flex-col overflow-hidden bg-white shadow-sm sm:border-x sm:border-[#E5E5EA]">
+        <Toast message={toast.message} visible={toast.visible} />
 
-      {/* Centered Mobile-First App Container (max 500px) */}
-      <div className="relative mx-auto flex min-h-screen w-full max-w-[500px] flex-col bg-white shadow-sm sm:border-x sm:border-[#E5E5EA]">
-        {/* Sticky App Header (56px) */}
-        <header className="sticky top-0 z-30 flex h-[56px] items-center justify-between border-b border-[#E5E5EA]/70 bg-white/85 px-5 backdrop-blur-md">
+        {/* Header stays outside MainContent. */}
+        <header className="z-30 flex h-[56px] shrink-0 items-center justify-between border-b border-[#E5E5EA]/70 bg-white/85 px-5 backdrop-blur-md">
           <div className="flex items-center gap-2">
             {showBack ? (
               <button
@@ -1653,7 +1649,12 @@ export default function App() {
         </header>
 
         {/* Main Scrollable Content */}
-        <main className={`flex-1 px-5 pt-5 ${isMainTab ? 'pb-24' : 'pb-6'}`}>
+        <main
+          key={route.name === 'product_detail' || route.name === 'order_detail'
+            ? `${route.name}:${route.params.id || ''}`
+            : route.name}
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-5 pb-6 pt-5"
+        >
           {renderPage()}
         </main>
 
@@ -1661,7 +1662,7 @@ export default function App() {
         {isMainTab && (
           <nav
             aria-label="Bottom navigation"
-            className="fixed bottom-0 left-1/2 z-30 flex w-full max-w-[500px] -translate-x-1/2 items-center justify-around border-t border-[#E5E5EA]/80 bg-white/85 px-4 pb-3 pt-2.5 backdrop-blur-md"
+            className="z-30 flex w-full shrink-0 items-center justify-around border-t border-[#E5E5EA]/80 bg-white/85 px-4 pb-3 pt-2.5 backdrop-blur-md"
           >
             {[
               { id: 'home', label: 'Home', icon: House },
@@ -1686,6 +1687,15 @@ export default function App() {
               );
             })}
           </nav>
+        )}
+
+        {/* BottomAction stays outside MainContent and is shown only on checkout. */}
+        {showBottomAction && (
+          <div className="z-40 w-full shrink-0 border-t border-[#E5E5EA] bg-white/95 px-5 py-3 backdrop-blur-md">
+            <PrimaryButton disabled={isPlacingOrder || cart.length === 0} onClick={handlePlaceOrder}>
+              {isPlacingOrder ? 'Processing Order...' : `Place Order · ${formatRM(cartTotal)}`}
+            </PrimaryButton>
+          </div>
         )}
       </div>
     </div>
