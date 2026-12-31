@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   House,
   ShoppingBag,
@@ -308,6 +308,72 @@ const INITIAL_ORDERS = [
 // ============================================================================
 // UTILITY HELPERS
 // ============================================================================
+const ROUTE_NAMES = new Set([
+  'home', 'shop', 'profile', 'product_detail', 'cart', 'checkout',
+  'order_detail', 'notifications',
+]);
+
+function getRouteFromHash() {
+  if (typeof window === 'undefined') return { name: 'home', params: {} };
+  const parts = window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  const name = ROUTE_NAMES.has(parts[0]) ? parts[0] : 'home';
+  const id = parts[1] ? decodeURIComponent(parts[1]) : undefined;
+  return {
+    name,
+    params: id && ['product_detail', 'order_detail'].includes(name) ? { id } : {},
+  };
+}
+
+function getRouteHash(name, params = {}) {
+  const safeName = ROUTE_NAMES.has(name) ? name : 'home';
+  const id = params.id && ['product_detail', 'order_detail'].includes(safeName)
+    ? `/${encodeURIComponent(params.id)}`
+    : '';
+  return `#/${safeName}${id}`;
+}
+
+function readStoredCart() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('atelier_cart') || '[]');
+    if (!Array.isArray(saved)) return [];
+    return saved.reduce((items, item) => {
+      const product = PRODUCTS.find((entry) => entry.id === item?.productId);
+      const variant = product?.variants.find((entry) => entry.id === item?.variantId);
+      if (!product || !variant || !Number.isInteger(item.quantity) || item.quantity < 1) return items;
+      const quantity = Math.min(item.quantity, product.stock);
+      if (quantity < 1) return items;
+      items.push({
+        productId: product.id,
+        variantId: variant.id,
+        variantLabel: variant.label,
+        color: variant.color,
+        title: product.title,
+        artwork: product.artwork,
+        price: getEffectivePrice(product),
+        quantity,
+        stock: product.stock,
+      });
+      return items;
+    }, []);
+  } catch {
+    return [];
+  }
+}
+
+function readStoredOrders() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('atelier_orders') || 'null');
+    if (!Array.isArray(saved)) return INITIAL_ORDERS;
+    return saved.filter((order) =>
+      order && typeof order.id === 'string' &&
+      Array.isArray(order.items) && order.shipping &&
+      Number.isFinite(order.total)
+    );
+  } catch {
+    return INITIAL_ORDERS;
+  }
+}
+
 function formatRM(amount) {
   return `RM${Number(amount).toLocaleString('en-MY', {
     minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
@@ -448,7 +514,7 @@ function QuantitySelector({ value, onChange, min = 1, max = 99 }) {
 function Toast({ message, visible }) {
   if (!visible) return null;
   return (
-    <div className="fixed left-1/2 top-16 z-50 w-max max-w-[90vw] -translate-x-1/2 animate-bounce-in">
+    <div role="status" aria-live="polite" aria-atomic="true" className="fixed left-1/2 top-16 z-50 w-max max-w-[90vw] -translate-x-1/2 animate-bounce-in">
       <div className="flex items-center gap-2 rounded-full bg-[#1D1D1F]/95 px-4 py-2.5 text-[13px] font-medium text-white shadow-lg backdrop-blur-md">
         <CheckCircle2 className="h-4 w-4 text-[#34C759]" />
         <span>{message}</span>
@@ -476,29 +542,12 @@ function OrderStatusBadge({ status }) {
 // MAIN APPLICATION
 // ============================================================================
 export default function App() {
-  // Navigation State (Client-side route simulation)
-  const [route, setRoute] = useState({ name: 'home', params: {} });
-  const [history, setHistory] = useState([]);
+  // URL-backed navigation state
+  const [route, setRoute] = useState(getRouteFromHash);
 
-  // Persistent Cart State
-  const [cart, setCart] = useState(() => {
-    try {
-      const saved = localStorage.getItem('atelier_cart');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  // Persistent Orders State
-  const [orders, setOrders] = useState(() => {
-    try {
-      const saved = localStorage.getItem('atelier_orders');
-      return saved ? JSON.parse(saved) : INITIAL_ORDERS;
-    } catch {
-      return INITIAL_ORDERS;
-    }
-  });
+  // Prototype persistence: browser storage only, not a production data store.
+  const [cart, setCart] = useState(readStoredCart);
+  const [orders, setOrders] = useState(readStoredOrders);
 
   // Notifications State
   const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
@@ -524,41 +573,70 @@ export default function App() {
   const [selectedPayment, setSelectedPayment] = useState('qr_payment');
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
 
-  // Save cart & orders to localStorage
+  // Keep prototype data resilient when browser storage is unavailable.
   useEffect(() => {
     try {
       localStorage.setItem('atelier_cart', JSON.stringify(cart));
-    } catch {}
+    } catch (error) {
+      console.warn('Unable to persist cart in browser storage.', error);
+    }
   }, [cart]);
 
   useEffect(() => {
     try {
       localStorage.setItem('atelier_orders', JSON.stringify(orders));
-    } catch {}
+    } catch (error) {
+      console.warn('Unable to persist demo orders in browser storage.', error);
+    }
   }, [orders]);
 
-  // Helper: Show toast
+  const toastTimerRef = useRef(null);
+  const checkoutTimerRef = useRef(null);
+
+  useEffect(() => {
+    if (!window.history.state?.atelierApp) {
+      window.history.replaceState(
+        { ...(window.history.state || {}), atelierApp: true },
+        '',
+        window.location.hash || getRouteHash('home')
+      );
+    }
+    const syncRoute = () => {
+      setRoute(getRouteFromHash());
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    };
+    window.addEventListener('popstate', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (checkoutTimerRef.current) window.clearTimeout(checkoutTimerRef.current);
+    };
+  }, []);
+
+  // Helper: Show toast with one managed timer.
   const showToast = (message) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     setToast({ visible: true, message });
-    setTimeout(() => setToast({ visible: false, message: '' }), 2200);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast({ visible: false, message: '' });
+      toastTimerRef.current = null;
+    }, 2200);
   };
 
-  // Navigation Helpers
+  // URL-backed navigation helpers.
   const navigate = (name, params = {}) => {
-    setHistory((prev) => [...prev, route]);
-    setRoute({ name, params });
+    const nextRoute = ROUTE_NAMES.has(name) ? { name, params } : { name: 'home', params: {} };
+    window.history.pushState({ atelierApp: true }, '', getRouteHash(nextRoute.name, nextRoute.params));
+    setRoute(nextRoute);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const goBack = () => {
-    if (history.length > 0) {
-      const prev = history[history.length - 1];
-      setHistory((h) => h.slice(0, -1));
-      setRoute(prev);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } else {
-      setRoute({ name: 'home', params: {} });
+    if (window.history.state?.atelierApp && window.history.length > 1) {
+      window.history.back();
+      return;
     }
+    navigate('home');
   };
 
   // Computed counts
@@ -573,6 +651,12 @@ export default function App() {
 
   // Cart Actions
   const addToCart = (product, variant, qty = 1, openCart = false) => {
+    if (!product || !variant || product.stock < 1) {
+      showToast('This product is currently unavailable');
+      return;
+    }
+    const requestedQty = Number.isFinite(qty) ? Math.floor(qty) : 1;
+    const safeQty = Math.max(1, Math.min(product.stock, requestedQty));
     const effectivePrice = getEffectivePrice(product);
     setCart((prev) => {
       const existingIdx = prev.findIndex(
@@ -582,7 +666,7 @@ export default function App() {
         const updated = [...prev];
         updated[existingIdx] = {
           ...updated[existingIdx],
-          quantity: Math.min(product.stock, updated[existingIdx].quantity + qty),
+          quantity: Math.min(product.stock, updated[existingIdx].quantity + safeQty),
         };
         return updated;
       }
@@ -596,7 +680,7 @@ export default function App() {
           title: product.title,
           artwork: product.artwork,
           price: effectivePrice,
-          quantity: qty,
+          quantity: safeQty,
           stock: product.stock,
         },
       ];
@@ -609,10 +693,13 @@ export default function App() {
   };
 
   const updateCartQty = (productId, variantId, newQty) => {
+    const product = PRODUCTS.find((item) => item.id === productId);
+    if (!product) return;
+    const quantity = Math.max(1, Math.min(product.stock, Math.floor(Number(newQty) || 1)));
     setCart((prev) =>
       prev.map((item) =>
         item.productId === productId && item.variantId === variantId
-          ? { ...item, quantity: newQty }
+          ? { ...item, quantity, stock: product.stock, price: getEffectivePrice(product) }
           : item
       )
     );
@@ -627,20 +714,42 @@ export default function App() {
 
   // Place Order Action
   const handlePlaceOrder = () => {
+    if (isPlacingOrder) return;
     const errors = {};
     if (!shippingForm.fullName.trim()) errors.fullName = 'Full name is required';
-    if (!shippingForm.phone.trim()) errors.phone = 'Phone number is required';
+    if (!/^\\+?[0-9][0-9\\s()-]{7,18}$/.test(shippingForm.phone.trim())) {
+      errors.phone = 'Enter a valid phone number';
+    }
     if (!shippingForm.address.trim()) errors.address = 'Delivery address is required';
+    if (!PAYMENT_METHODS.some((method) => method.id === selectedPayment)) {
+      showToast('Select a valid payment method');
+      return;
+    }
+    if (cart.length === 0) {
+      showToast('Your bag is empty');
+      navigate('cart');
+      return;
+    }
+    const unavailableItem = cart.find((item) => {
+      const product = PRODUCTS.find((entry) => entry.id === item.productId);
+      const variant = product?.variants.find((entry) => entry.id === item.variantId);
+      return !product || !variant || item.quantity > product.stock || product.stock < 1;
+    });
+    if (unavailableItem) {
+      showToast('Review unavailable items in your bag');
+      navigate('cart');
+      return;
+    }
     setShippingErrors(errors);
 
     if (Object.keys(errors).length > 0) {
-      showToast('Please complete shipping details');
+      showToast('Please check your shipping details');
       return;
     }
 
     setIsPlacingOrder(true);
-    setTimeout(() => {
-      const orderId = `ORD-${Math.floor(1000 + Math.random() * 9000)}`;
+    checkoutTimerRef.current = window.setTimeout(() => {
+      const orderId = `ORD-${Date.now()}`;
       const newOrder = {
         id: orderId,
         date: new Date().toLocaleDateString('en-GB', {
@@ -671,6 +780,7 @@ export default function App() {
       setIsPlacingOrder(false);
       showToast('Order placed successfully!');
       navigate('order_detail', { id: orderId });
+      checkoutTimerRef.current = null;
     }, 650);
   };
 
@@ -692,6 +802,8 @@ export default function App() {
       list.sort((a, b) => getEffectivePrice(a) - getEffectivePrice(b));
     } else if (sortBy === 'price_desc') {
       list.sort((a, b) => getEffectivePrice(b) - getEffectivePrice(a));
+    } else if (sortBy === 'featured') {
+      list.sort((a, b) => Number(b.featured) - Number(a.featured));
     }
     return list;
   }, [selectedCategory, searchQuery, sortBy]);
@@ -837,6 +949,7 @@ export default function App() {
         <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#86868B]" />
         <input
           type="text"
+          aria-label="Search products"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="Search products..."
@@ -917,7 +1030,15 @@ export default function App() {
   );
 
   const renderProductDetail = () => {
-    const product = PRODUCTS.find((p) => p.id === route.params.id) || PRODUCTS[0];
+    const product = PRODUCTS.find((p) => p.id === route.params.id);
+    if (!product) {
+      return (
+        <div className="py-16 text-center">
+          <p className="text-[14px] text-[#86868B]">Product not found.</p>
+          <SecondaryButton className="mt-4" onClick={() => navigate('shop')}>Back to Shop</SecondaryButton>
+        </div>
+      );
+    }
     const activeVariant =
       product.variants.find((v) => v.id === selectedVariantId) || product.variants[0];
     const related = PRODUCTS.filter((p) => p.id !== product.id).slice(0, 2);
@@ -1124,9 +1245,12 @@ export default function App() {
         <h2 className="text-[16px] font-semibold text-[#1D1D1F]">Shipping Information</h2>
         <div className="space-y-3 rounded-[16px] bg-[#F5F5F7] p-4">
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-[#86868B]">Full Name</label>
+            <label htmlFor="shipping-full-name" className="mb-1 block text-[12px] font-medium text-[#86868B]">Full Name</label>
             <input
+              id="shipping-full-name"
               type="text"
+              autoComplete="name"
+              required
               value={shippingForm.fullName}
               onChange={(e) => setShippingForm({ ...shippingForm, fullName: e.target.value })}
               className="w-full rounded-[12px] border border-[#E5E5EA] bg-white px-3.5 py-2.5 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3]"
@@ -1136,9 +1260,13 @@ export default function App() {
             )}
           </div>
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-[#86868B]">Phone Number</label>
+            <label htmlFor="shipping-phone" className="mb-1 block text-[12px] font-medium text-[#86868B]">Phone Number</label>
             <input
+              id="shipping-phone"
               type="tel"
+              autoComplete="tel"
+              inputMode="tel"
+              required
               value={shippingForm.phone}
               onChange={(e) => setShippingForm({ ...shippingForm, phone: e.target.value })}
               className="w-full rounded-[12px] border border-[#E5E5EA] bg-white px-3.5 py-2.5 text-[14px] text-[#1D1D1F] outline-none focus:border-[#0071E3]"
@@ -1148,8 +1276,11 @@ export default function App() {
             )}
           </div>
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-[#86868B]">Delivery Address</label>
+            <label htmlFor="shipping-address" className="mb-1 block text-[12px] font-medium text-[#86868B]">Delivery Address</label>
             <textarea
+              id="shipping-address"
+              autoComplete="street-address"
+              required
               rows={2}
               value={shippingForm.address}
               onChange={(e) => setShippingForm({ ...shippingForm, address: e.target.value })}
@@ -1174,6 +1305,7 @@ export default function App() {
                 key={pm.id}
                 type="button"
                 onClick={() => setSelectedPayment(pm.id)}
+                aria-pressed={active}
                 className={`flex w-full items-center justify-between rounded-[14px] border p-3.5 text-left transition-all ${
                   active
                     ? 'border-[#0071E3] bg-[#0071E3]/5'
@@ -1229,13 +1361,13 @@ export default function App() {
   );
 
   const renderOrderDetail = () => {
-    const order = orders.find((o) => o.id === route.params.id) || orders[0];
+    const order = orders.find((o) => o.id === route.params.id);
     if (!order) {
       return (
         <div className="py-16 text-center text-[14px] text-[#86868B]">Order not found.</div>
       );
     }
-    const stepIndex = Math.max(0, ORDER_STATUS_STEPS.indexOf(order.status));
+    const stepIndex = ORDER_STATUS_STEPS.indexOf(order.status);
     const pmObj = PAYMENT_METHODS.find((m) => m.id === order.paymentMethod);
 
     return (
@@ -1250,9 +1382,14 @@ export default function App() {
           </div>
 
           {/* Progress Steps */}
+          {order.status === 'cancelled' ? (
+            <p className="rounded-xl bg-[#FFEBEE] px-3 py-2 text-[12px] font-medium text-[#D70015]">
+              This order was cancelled.
+            </p>
+          ) : (
           <div className="flex items-center justify-between pt-2">
             {ORDER_STATUS_STEPS.map((st, idx) => {
-              const done = idx <= stepIndex;
+              const done = stepIndex >= 0 && idx <= stepIndex;
               return (
                 <div key={st} className="flex flex-1 flex-col items-center">
                   <div className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold ${done ? 'bg-[#0071E3] text-white' : 'bg-white text-[#86868B]'}`}>
@@ -1265,6 +1402,7 @@ export default function App() {
               );
             })}
           </div>
+          )}
         </div>
 
         {/* Shipping Info */}
@@ -1330,15 +1468,22 @@ export default function App() {
         )}
       </div>
 
+      {notifications.length === 0 && (
+        <div className="rounded-[16px] bg-[#F5F5F7] py-12 text-center text-[14px] text-[#86868B]">
+          No notifications yet.
+        </div>
+      )}
       {notifications.map((n) => (
-        <div
+        <button
           key={n.id}
+          type="button"
+          aria-label={`${n.read ? 'Read' : 'Mark as read'} notification: ${n.title}`}
           onClick={() =>
             setNotifications((prev) =>
               prev.map((item) => (item.id === n.id ? { ...item, read: true } : item))
             )
           }
-          className={`cursor-pointer rounded-[16px] border p-4 transition-colors ${
+          className={`block w-full cursor-pointer rounded-[16px] border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0071E3] ${
             n.read ? 'border-[#E5E5EA] bg-white' : 'border-[#0071E3]/30 bg-[#0071E3]/5'
           }`}
         >
@@ -1347,7 +1492,7 @@ export default function App() {
             <span className="shrink-0 text-[11px] text-[#86868B]">{n.time}</span>
           </div>
           <p className="mt-1 text-[13px] text-[#86868B]">{n.message}</p>
-        </div>
+        </button>
       ))}
     </div>
   );
@@ -1369,6 +1514,11 @@ export default function App() {
       <section className="space-y-3">
         <SectionHeader title="Order History" />
         <div className="space-y-2.5">
+          {orders.length === 0 && (
+            <p className="rounded-[16px] bg-[#F5F5F7] px-4 py-8 text-center text-[13px] text-[#86868B]">
+              No orders yet.
+            </p>
+          )}
           {orders.map((order) => (
             <button
               key={order.id}
@@ -1533,6 +1683,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => navigate(item.id)}
+                  aria-current={active ? 'page' : undefined}
                   className={`flex flex-col items-center gap-1 px-5 py-0.5 transition-colors ${
                     active ? 'text-[#0071E3]' : 'text-[#86868B] hover:text-[#1D1D1F]'
                   }`}
